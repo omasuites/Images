@@ -60,7 +60,7 @@ for name in "${names[@]}"; do
     mapfile -t local_pkgs < <(pacman -Sl "$REPO_NAME" | awk '{print $2}')
     mapfile -t wanted < <(cd "$dir" && makepkg --printsrcinfo | awk -F' = ' '/^\t?(make)?depends = /{sub(/[<>=].*/, "", $2); print $2}')
     for dep in "${wanted[@]}"; do
-        if printf '%s\n' "${local_pkgs[@]}" | grep -qx -- "$dep"; then
+        if [[ " ${local_pkgs[*]} " == *" $dep "* ]]; then
             sudo pacman -S --noconfirm --needed "$REPO_NAME/$dep"
         fi
     done

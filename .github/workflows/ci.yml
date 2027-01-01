@@ -1,0 +1,392 @@
+name: ci
+
+# Staged in-run DAG: builder -> packages -> bases -> consumer gate -> variants.
+# Upstream layers are handed down as explicit digest refs (job outputs); a
+# channel tag of an unpublished layer is never pulled. Intermediate layers are
+# staged in GHCR as ci-<name>:run-<id>-<attempt> and consumed by digest.
+#
+# Honest red/green: no continue-on-error on build or gate steps. A job is green
+# only if its image built. Lint and PR-title checks are the deliberate
+# exception: they record a result, warn, and open one deduplicated issue, but
+# never fail the run (step outputs, not continue-on-error).
+#
+# vars.PUBLISH_ENABLED gates only the push of :testing (and, later, signing).
+# It is off until the first proven build (#8).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  STAGE_TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  gates:
+    name: Gates (blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run gates
+        run: ci/gates.sh
+
+  pinned-fetches:
+    name: Pinned fetches
+    uses: projectbluefin/actions/.github/workflows/reusable-pinned-fetches.yml@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+    permissions:
+      contents: read
+    with:
+      mode: fail
+
+  pr-title:
+    name: PR title (warn)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate PR title
+        id: title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # Record the result; never fail the run on a title.
+          if ! echo "${PR_TITLE}" | grep -qP '^(feat|fix|chore|docs|refactor|test|perf|ci|build|revert)(\(.+\))?: .+$'; then
+            echo "::warning title=PR title::'${PR_TITLE}' does not follow Conventional Commits"
+            echo "bad=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  lint:
+    name: Lint (warn + issue)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install shfmt
+        run: sudo apt-get install -y --no-install-recommends shfmt
+      - name: Lint
+        id: lint
+        run: |
+          # Record the result; lint never fails the run.
+          if ci/lint.sh 2>&1 | tee "$RUNNER_TEMP/lint.txt"; then
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=lint::findings, see the lint step log"
+          fi
+      - name: Find existing lint issue
+        if: github.event_name != 'pull_request'
+        id: find
+        uses: projectbluefin/actions/actions/find-alert-issue@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          title: "[CI] lint findings"
+          state: open
+      - name: Open, update or close the lint issue
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXISTING: ${{ steps.find.outputs.issue_number }}
+          FAILED: ${{ steps.lint.outputs.failed }}
+        run: |
+          body="Lint findings on \`${GITHUB_SHA::12}\` (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}):"$'\n\n```\n'"$(head -c 50000 "$RUNNER_TEMP/lint.txt")"$'\n```'
+          if [[ $FAILED == true ]]; then
+            if [[ -z $EXISTING ]]; then
+              gh issue create --title "[CI] lint findings" --body "$body"
+            else
+              gh issue comment "$EXISTING" --body "$body"
+            fi
+          elif [[ -n $EXISTING ]]; then
+            gh issue close "$EXISTING" --comment "Lint is clean on ${GITHUB_SHA::12}."
+          fi
+
+  matrix:
+    name: Matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      bases: ${{ steps.m.outputs.bases }}
+      finals: ${{ steps.m.outputs.finals }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: m
+        run: |
+          m=$(images/matrix.sh)
+          echo "bases=$(jq -c .base <<<"$m")" >> "$GITHUB_OUTPUT"
+          echo "finals=$(jq -c .final <<<"$m")" >> "$GITHUB_OUTPUT"
+
+  builder:
+    name: Builder image
+    needs: [gates, matrix]
+    if: github.event.pull_request.head.repo.fork != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      registry: ${{ steps.push.outputs.registry-path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: projectbluefin/actions/bootc-build/setup-runner@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          storage-backend: btrfs
+          update-podman: "true"
+          native-overlay: "true"
+      - uses: projectbluefin/actions/bootc-build/preflight@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        run: sudo podman build -t "ci-builder:${STAGE_TAG}" -f builder/Containerfile .
+      - name: Push (staging)
+        id: push
+        uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          image-name: ci-builder
+          tags: ${{ env.STAGE_TAG }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  packages:
+    name: Packages layer
+    needs: [builder]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      registry: ${{ steps.push.outputs.registry-path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: projectbluefin/actions/bootc-build/setup-runner@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          storage-backend: btrfs
+          update-podman: "true"
+          native-overlay: "true"
+      - name: Registry login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build (builder pinned by digest)
+        env:
+          BUILDER_REF: ${{ needs.builder.outputs.registry }}/ci-builder@${{ needs.builder.outputs.digest }}
+        run: |
+          sudo podman build \
+            --build-arg "BUILDER_IMAGE=${BUILDER_REF}" \
+            --build-arg "FACTORY_STAMP=${GITHUB_SHA::12}-${GITHUB_RUN_ID}" \
+            -t "ci-packages:${STAGE_TAG}" -f packages/Containerfile .
+      - name: Push (staging)
+        id: push
+        uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          image-name: ci-packages
+          tags: ${{ env.STAGE_TAG }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  bases:
+    name: Base ${{ matrix.name }}
+    needs: [matrix, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.bases) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: projectbluefin/actions/bootc-build/setup-runner@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          storage-backend: btrfs
+          update-podman: "true"
+          native-overlay: "true"
+      - name: Registry login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build
+        env:
+          PACKAGES_REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          KERNEL: ${{ matrix.kernel }}
+          GAMING: ${{ matrix.gaming }}
+          NAME: ${{ matrix.name }}
+        run: |
+          sudo podman build --target base \
+            --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" \
+            --build-arg "KERNEL=${KERNEL}" --build-arg "GAMING=${GAMING}" \
+            -t "ci-${NAME}:${STAGE_TAG}" -f images/Containerfile .
+      - name: Push (staging)
+        id: push
+        uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          image-name: ci-${{ matrix.name }}
+          tags: ${{ env.STAGE_TAG }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record digest
+        env:
+          NAME: ${{ matrix.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          jq -n --arg n "$NAME" --arg d "$DIGEST" '{($n): $d}' > "base-${NAME}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base-digest-${{ matrix.name }}
+          path: base-${{ matrix.name }}.json
+          retention-days: 1
+
+  consumer-gate:
+    name: Consumer gate
+    needs: [packages, bases]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      bases: ${{ steps.gather.outputs.bases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: base-digest-*
+          merge-multiple: true
+      - name: Gather base digests
+        id: gather
+        env:
+          REGISTRY: ${{ needs.packages.outputs.registry }}
+        run: |
+          jq -s --arg r "$REGISTRY" 'add | with_entries(.value = ($r + "/ci-" + .key + "@" + .value))' base-*.json > bases.json
+          echo "bases=$(jq -c . bases.json)" >> "$GITHUB_OUTPUT"
+      - name: Check the packages layer against the recipes
+        env:
+          REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          cid=$(podman create "$REF" true)
+          podman cp "$cid:/repository/manifest.json" manifest.json
+          podman rm "$cid"
+          ci/consumer-gate.sh manifest.json
+
+  variants:
+    name: Variant ${{ matrix.name }}
+    needs: [matrix, packages, consumer-gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.finals) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: projectbluefin/actions/bootc-build/setup-runner@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          storage-backend: btrfs
+          update-podman: "true"
+          native-overlay: "true"
+      - name: Registry login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build (base pinned by digest)
+        env:
+          BASE_REF: ${{ fromJSON(needs.consumer-gate.outputs.bases)[matrix.base] }}
+          PACKAGES_REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          KERNEL: ${{ matrix.kernel }}
+          NVIDIA: ${{ matrix.nvidia }}
+          NAME: ${{ matrix.name }}
+        run: |
+          test -n "$BASE_REF"
+          sudo podman build --target final \
+            --build-arg "BASE_REF=${BASE_REF}" --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" \
+            --build-arg "KERNEL=${KERNEL}" --build-arg "NVIDIA=${NVIDIA}" \
+            -t "ci-${NAME}:${STAGE_TAG}" -f images/Containerfile .
+      - name: Push (staging)
+        id: push
+        uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
+        with:
+          image-name: ci-${{ matrix.name }}
+          tags: ${{ env.STAGE_TAG }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record digest
+        env:
+          NAME: ${{ matrix.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          BASE: ${{ matrix.base }}
+        run: |
+          jq -n --arg n "$NAME" --arg d "$DIGEST" --arg b "$BASE" '{($n): {staged: $d, base: $b}}' > "variant-${NAME}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: variant-digest-${{ matrix.name }}
+          path: variant-${{ matrix.name }}.json
+          retention-days: 7
+
+  green:
+    name: Green (built)
+    needs: [gates, pinned-fetches, builder, packages, bases, consumer-gate, variants]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      built: ${{ steps.r.outputs.built }}
+    steps:
+      - id: r
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
+        run: |
+          # Required: every job succeeded. On fork PRs the staged DAG is skipped
+          # (no registry token); only gates and pinned-fetches must pass.
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key)=\(.value.result)"' <<<"$NEEDS")
+          if [[ $IS_FORK == true ]]; then
+            bad=$(grep -E '^(gates|pinned-fetches)=' <<<"$bad" || true)
+          fi
+          if [[ -n $bad ]]; then echo "::error::not green: $bad"; exit 1; fi
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+  publish-testing:
+    name: Publish :testing (gated)
+    needs: [green, variants]
+    if: >-
+      github.event_name != 'pull_request' && vars.PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: variant-digest-*
+          merge-multiple: true
+      - name: Retag staged digests as :testing (no rebuild)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          echo "$GH_TOKEN" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner=${OWNER,,}
+          for f in variant-*.json; do
+            name=$(jq -r 'keys[0]' "$f")
+            digest=$(jq -r '.[].staged' "$f")
+            skopeo copy --all "docker://ghcr.io/${owner}/ci-${name}@${digest}" "docker://ghcr.io/${owner}/${name}:testing"
+          done
