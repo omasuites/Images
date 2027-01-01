@@ -24,4 +24,6 @@ RUN --mount=type=bind,from=packages,source=/repository,target=/var/cache/fristad
 
 Recipes are adopted from [HuntedRaven7/Gems](https://github.com/HuntedRaven7/Gems) (Apache-2.0) where they exist there. Renovate (`renovate.json5`) bumps each `pkgver` line carrying a `# renovate:` annotation, and the weekly builder image digest. A bump PR needs the maintainer to update `sha256sums`.
 
-Recipes fail the build on SKIP checksums and on any namcap message, unless listed in `builder/namcap-allowlist.txt`.
+Recipes fail the build on SKIP checksums (detached `.asc`/`.sig` sources excepted) and on any namcap message, unless listed in `builder/namcap-allowlist.txt`.
+
+`builder/build-order.txt` lists recipes that others depend on. Each built package is added to a local `[fristad]` repo inside the builder so later recipes can resolve it. The builder has `[multilib]` enabled for `lib32-*` recipes, so image assembly must enable multilib too when installing them. `-debug` packages are not shipped.

@@ -3,16 +3,22 @@
 ARG BASE_IMAGE=docker.io/library/archlinux:base-devel@sha256:5156130a76cb30d6ac51cf4eddc9973337d5f8cf07eb40cea830850fac016f69
 FROM ${BASE_IMAGE}
 
-RUN pacman -Syu --noconfirm --needed \
+# multilib for lib32-* recipes; [fristad] is the local repo that earlier
+# recipes land in, so later recipes can depend on them (see build-order.txt).
+RUN mkdir -p /recipes /repository \
+    && bsdtar --zstd -cf /repository/fristad.db.tar.zst -T /dev/null \
+    && ln -s fristad.db.tar.zst /repository/fristad.db \
+    && printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n\n[fristad]\nSigLevel = Never\nServer = file:///repository\n' >> /etc/pacman.conf \
+    && pacman -Syu --noconfirm --needed \
         base-devel git namcap jq \
     && useradd --create-home --uid 1000 builder \
     && echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder \
     && pacman -Scc --noconfirm \
-    && mkdir -p /recipes /repository \
-    && chown builder:builder /recipes /repository
+    && chown -h builder:builder /recipes /repository /repository/*
 
 COPY --chmod=0755 builder/build-packages.sh /usr/local/bin/build-packages
 COPY --chmod=0755 builder/namcap-check.sh /usr/local/bin/namcap-check
+COPY builder/build-order.txt /usr/local/share/fristad/build-order.txt
 COPY builder/namcap-allowlist.txt /usr/local/share/fristad/namcap-allowlist.txt
 
 USER builder
