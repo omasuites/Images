@@ -221,9 +221,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Resolve Common (verify the pinned digest, or build the pinned commit in this job)
+      - name: Verify Common (published digest, cosign, signing commit)
         id: common
-        run: echo "image=$(ENGINE='sudo podman' ci/resolve-common.sh)" >> "$GITHUB_OUTPUT"
+        run: echo "image=$(ci/resolve-common.sh)" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           PACKAGES_REF: ${{ needs.packages.outputs.registry }}/packages@${{ needs.packages.outputs.digest }}

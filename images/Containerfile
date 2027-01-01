@@ -20,9 +20,9 @@
 # Common layer (#4): digest-pinned, channel-matched. CI builds :testing only, so
 # only the :testing channel is consumed here; :stable images arrive by
 # promotion, never by a build. The digest below is the only way Common content
-# enters an image. ci/resolve-common.sh verifies the signature (and that the
-# signing commit equals common-commit) before anything is copied, and falls back
-# to building Common at common-commit, loudly, if the digest is unpullable.
+# enters an image. Common is taken from the Common repo's own published layer,
+# never built here: ci/resolve-common.sh fails the build if the digest is
+# unpullable or its signature (or signing commit = common-commit) does not verify.
 # Bumped by .github/workflows/common-bump.yml (digest and commit together).
 # common-commit: 94e52400295357dc0998eda5918a9b85e5ba36a4
 ARG COMMON_IMAGE=ghcr.io/omasuites/common:testing@sha256:8df0f31157a4791ec60e10dc9285ef432225a82bea263fe03495c867a8b348a2
