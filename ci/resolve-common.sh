@@ -10,7 +10,7 @@
 #   3. If the digest is NOT pullable: build Common locally at common-commit,
 #      with a loud warning. Never substitute another tag or channel.
 #
-# Env: ENGINE (podman, default), COMMON_REPO (default omasuites/Common),
+# Env: ENGINE (podman, default; may be 'sudo podman' so the image lands in root storage), COMMON_REPO (default omasuites/Common),
 #      FALLBACK_TAG (default localhost/common-fallback),
 #      FORCE_FALLBACK=1 (test the fallback path).
 set -euo pipefail
@@ -55,5 +55,5 @@ trap 'rm -rf "$work"' EXIT
 git init -q "$work/common"
 git -C "$work/common" fetch -q --depth 1 "https://github.com/${REPO}.git" "$commit"
 git -C "$work/common" checkout -q FETCH_HEAD
-"$ENGINE" build -q -t "$FALLBACK_TAG" -f "$work/common/Containerfile" "$work/common" >&2
+$ENGINE build -q -t "$FALLBACK_TAG" -f "$work/common/Containerfile" "$work/common" >&2
 echo "$FALLBACK_TAG"
