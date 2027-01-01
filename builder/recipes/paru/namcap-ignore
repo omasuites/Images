@@ -1,2 +1,0 @@
-# git is required at runtime for AUR clones; namcap cannot see that
-Dependency included, but may not be needed \('git'\)
