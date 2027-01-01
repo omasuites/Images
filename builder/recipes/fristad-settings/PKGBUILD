@@ -1,0 +1,35 @@
+# Recipe adopted from HuntedRaven7/Gems (Apache-2.0); original maintainer credits kept below.
+# Local change: fristad-keyring dropped from depends; images consume packages from the local repo layer, not the Gems repo.
+# Maintainer: Gems Maintainers <gems@users.noreply.github.com>
+# Pinned to sources.env FRISTAD_VERSION=v0.1.1.
+# System-owned Fristad configuration: /etc, systemd/initcpio/PAM/polpolicy
+# fragments, Plymouth theme, and hardware fixup data.
+
+pkgname=fristad-settings
+pkgver=0.1.1 # renovate: datasource=github-tags depName=HuntedRaven7/Fristad
+pkgrel=2
+pkgdesc='System configuration and hardware fixups for Fristad'
+arch=('x86_64')
+url='https://github.com/HuntedRaven7/Fristad'
+license=('MIT')
+depends=('archlinux-keyring')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/HuntedRaven7/Fristad/archive/refs/tags/v${pkgver}.tar.gz")
+# Verified sha256sum of https://github.com/HuntedRaven7/Fristad/archive/refs/tags/v0.1.1.tar.gz
+sha256sums=('91e3619497ee6f0a397e65761cdc1531dd3bf4898e71f337cdc354d57faf7ee6')
+
+package() {
+  cd "Fristad-${pkgver}"
+
+  # Declarative file ownership keeps pacman -U upgrades idempotent.
+  install -dm755 "${pkgdir}/etc"
+  cp -a etc/. "${pkgdir}/etc/"
+
+  local dir
+  for dir in config post-install hardware helpers; do
+    [[ -d "install/${dir}" ]] || continue
+    install -dm755 "${pkgdir}/usr/share/fristad/install"
+    cp -a "install/${dir}" "${pkgdir}/usr/share/fristad/install/"
+  done
+
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

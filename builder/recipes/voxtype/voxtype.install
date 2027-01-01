@@ -1,0 +1,90 @@
+# /usr/bin/voxtype is created here rather than owned by the package so 1.x
+# upgrades and switching between voxtype, voxtype-bin, voxtype-bin-rc, and
+# voxtype-git never hit a pacman file conflict.
+
+_cleanup_legacy_1x_artifacts() {
+    local dir name path subdir
+    for dir in /usr/lib/voxtype /usr/lib64/voxtype; do
+        [ -d "$dir" ] || continue
+        for name in voxtype-avx2 voxtype-avx512 voxtype-vulkan voxtype-rocm voxtype-baseline \
+            voxtype-native voxtype-cpu voxtype-wrapper.sh; do
+            rm -f "$dir/$name"
+        done
+        for path in "$dir"/voxtype-cuda* "$dir"/voxtype-rocm* "$dir"/voxtype-onnx* \
+            "$dir"/voxtype-parakeet* "$dir"/voxtype-gguf-worker* "$dir"/voxtype-aarch64-*; do
+            [ -e "$path" ] || [ -L "$path" ] || continue
+            rm -f "$path"
+        done
+        for subdir in cuda-12 cuda-13 migraphx package-variants; do
+            if [ -L "$dir/$subdir" ] || [ -f "$dir/$subdir" ]; then
+                rm -f "$dir/$subdir"
+            elif [ -d "$dir/$subdir" ]; then
+                rm -rf "$dir/$subdir"
+            fi
+        done
+    done
+    rm -f /run/voxtype-source-upgrade /run/voxtype-backend-upgrade
+}
+
+_link_unified_binary() {
+    if [ -e /usr/lib/voxtype/voxtype ]; then
+        rm -f /usr/bin/voxtype
+        ln -sf /usr/lib/voxtype/voxtype /usr/bin/voxtype
+    fi
+}
+
+_print_omarchy_hint() {
+    [ -d /usr/share/omarchy ] || return 0
+    echo "    Omarchy: the Voxtype Settings panel links itself when the daemon"
+    echo "    next starts, or link it now with: voxtype setup omarchy"
+}
+
+pre_upgrade() {
+    rm -f /run/voxtype-source-upgrade /run/voxtype-backend-upgrade
+}
+
+post_install() {
+    _link_unified_binary
+    _cleanup_legacy_1x_artifacts
+
+    echo ""
+    echo "==> Voxtype 2.0 installed (built from source, unified single binary)"
+    echo ""
+    echo "    CPU SIMD and Vulkan GPU acceleration (via vulkan-icd-loader) are"
+    echo "    detected automatically at runtime. Check with: voxtype info accel"
+    echo ""
+    echo "    1. Bind a key in your compositor to 'voxtype record toggle', and set"
+    echo "       enabled = false under [hotkey]:"
+    echo "         voxtype setup compositor hyprland   (or sway, river)"
+    echo ""
+    echo "    2. Choose a model and configure dictation:"
+    echo "         voxtype setup first-run --download   (or: voxtype configure)"
+    echo ""
+    echo "    3. Start voxtype (or use zero-daemon 'voxtype --oneshot record toggle'):"
+    echo "         systemctl --user enable --now voxtype"
+    echo ""
+    _print_omarchy_hint
+    echo ""
+}
+
+post_upgrade() {
+    _link_unified_binary
+    _cleanup_legacy_1x_artifacts
+
+    echo ""
+    echo "==> Voxtype 2.0 upgraded (unified single binary)"
+    echo ""
+    echo "    Restart the daemon to apply updates:"
+    echo "      systemctl --user restart voxtype"
+    echo ""
+    echo "    Upgrading from 1.x? Migrate any ONNX models and clean old overrides with:"
+    echo "      voxtype setup migrate"
+    echo ""
+}
+
+post_remove() {
+    if [ -L /usr/bin/voxtype ] && [ "$(readlink /usr/bin/voxtype 2>/dev/null)" = "/usr/lib/voxtype/voxtype" ]; then
+        rm -f /usr/bin/voxtype
+    fi
+    rm -f /run/voxtype-source-upgrade /run/voxtype-backend-upgrade
+}

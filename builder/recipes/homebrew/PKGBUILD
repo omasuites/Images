@@ -1,0 +1,91 @@
+# Recipe adopted from HuntedRaven7/Gems (Apache-2.0); original maintainer credits kept below.
+# Maintainer: Gems Maintainers <gems@users.noreply.github.com>
+# Adapted from Lumaeris/homebrew-arch (`pkgs/homebrew/PKGBUILD`) by
+# Jill Fiore <contact@lumaeris.com>. Pinned to Gems' sources.env:
+# HOMEBREW_VERSION=v7.0.22, UBLUE_BREW_REF=15d3e6968ee007cfda0ea4704f5f97198a0ff804.
+# Re-check the ublue-brew sha256sum (and the brew-<ref> directory name in
+# package()) when Renovate bumps UBLUE_BREW_REF.
+
+pkgname=homebrew
+pkgver=7.0.22 # renovate: datasource=github-releases depName=Homebrew/brew
+pkgrel=2
+pkgdesc='The Missing Package Manager for macOS (or Linux), prebuilt for bootc images'
+arch=('x86_64')
+url='https://github.com/Homebrew/brew'
+license=('BSD-2-Clause' 'Apache-2.0')
+depends=('curl' 'git' 'zstd')
+makedepends=('git' 'sudo')
+optdepends=('brew-proxy: dbus-activated proxy service for secure setup')
+provides=('brew' 'homebrew' 'linuxbrew')
+conflicts=('brew' 'brew-git' 'linuxbrew' 'linuxbrew-git')
+install=homebrew.install
+source=(
+  "${pkgname}-${pkgver}.tar.gz::https://github.com/Homebrew/brew/archive/refs/tags/${pkgver}.tar.gz"
+  'ublue-brew.tar.gz::https://github.com/ublue-os/brew/archive/15d3e6968ee007cfda0ea4704f5f97198a0ff804.tar.gz'
+  # Pinned Homebrew/install commit matching install.patch (2026-09-29).
+  'homebrew-install.tar.gz::https://github.com/Homebrew/install/archive/04dfcac13ead62adfc864260c5d5f9404d145d50.tar.gz'
+  'install.patch'
+)
+sha256sums=(
+  '61e380c62ee55be46d253cec47ea0e1df2d8c5bda0eabde7feb24aaae6404689'
+  '8c556ce5925c35c08c207849fe904684763916c77e222a8479fe94322e919ac2'
+  '7324c937f4a77fa9b0d8800eafb8c8bf394b9a9fcc7b2af3ce6bf800d5f992ff'
+  '49cb251f2098400830ca1a895d4d4b21b82811a57fe6730d8b74373be48cf1cd'
+)
+
+prepare() {
+  mv "brew-${pkgver}" "${pkgname}"
+  cp "install-04dfcac13ead62adfc864260c5d5f9404d145d50/install.sh" \
+    "${pkgname}/install.sh"
+  patch "${pkgname}/install.sh" < install.patch
+}
+
+build() {
+  env --ignore-environment \
+    "PATH=/usr/bin:/bin:/usr/sbin:/sbin" \
+    "HOME=/home/linuxbrew" \
+    "NONINTERACTIVE=1" \
+    /usr/bin/bash "${pkgname}/install.sh"
+}
+
+package() {
+  cp -a brew-15d3e6968ee007cfda0ea4704f5f97198a0ff804/system_files/. \
+    "${pkgdir}/"
+  # The installer fetches every branch and tag of Homebrew/brew, so the
+  # prefix carries the full git history and the package was 154 MB --
+  # over GitHub's 100 MB per-file limit for the gems-artifacts branch it
+  # is published to, which rejected the whole publish push. Pin the
+  # checked-out tree to the packaged release tag (the installer otherwise
+  # takes whatever the latest tag is at build time), then shallow the
+  # repository to that one tag: brew-update.timer still has a real git
+  # remote to fetch from, and the shallow tree compresses to ~10 MB.
+  local repo="home/linuxbrew/.linuxbrew/Homebrew"
+  if [[ -d "${repo}/.git" ]]; then
+    git -C "${repo}" fetch --quiet --depth 1 origin \
+      "refs/tags/${pkgver}:refs/tags/${pkgver}"
+    git -C "${repo}" checkout --quiet --force -B stable \
+      "refs/tags/${pkgver}"
+    # Every other ref (main, remote branches, other tags) keeps the full
+    # history reachable, so gc alone prunes nothing. Drop them all; the
+    # origin remote stays for brew update to fetch from.
+    local ref
+    while read -r ref; do
+      case "${ref}" in
+        refs/heads/stable|"refs/tags/${pkgver}") ;;
+        *) git -C "${repo}" update-ref -d "${ref}" ;;
+      esac
+    done < <(git -C "${repo}" for-each-ref --format='%(refname)')
+    git -C "${repo}" reflog expire --expire=now --all
+    git -C "${repo}" gc --quiet --prune=now
+  fi
+  # No other tap/cache git state belongs in the shipped prefix.
+  find home/linuxbrew/.linuxbrew -mindepth 2 -name .git \
+    ! -path "${repo}/.git" -prune -exec rm -rf {} +
+  rm -rf home/linuxbrew/.cache
+  # Level 19 for the inner tarball: the outer .pkg.tar.zst cannot
+  # recompress an already-compressed inner archive, so the inner level
+  # is the one that decides the published size.
+  ZSTD_CLEVEL=19 tar --zstd -cf "${pkgdir}/usr/share/${pkgname}.tar.zst" \
+    "home/linuxbrew/.linuxbrew"
+  install -Dm644 "${pkgname}/LICENSE.txt" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

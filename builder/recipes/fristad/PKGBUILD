@@ -1,0 +1,47 @@
+# Recipe adopted from HuntedRaven7/Gems (Apache-2.0); original maintainer credits kept below.
+# Local change: fristad-keyring dropped from depends; images consume packages from the local repo layer, not the Gems repo.
+# Maintainer: Gems Maintainers <gems@users.noreply.github.com>
+# Pinned to sources.env FRISTAD_VERSION=v0.1.1.
+# Builds the Fristad core distribution package from the signed v0.1.1 tag.
+
+pkgname=fristad
+pkgver=0.1.1 # renovate: datasource=github-tags depName=HuntedRaven7/Fristad
+pkgrel=3
+pkgdesc='Fristad core distribution: CLI, Quickshell desktop, themes and defaults'
+arch=('x86_64')
+url='https://github.com/HuntedRaven7/Fristad'
+license=('MIT')
+depends=(
+  'archlinux-keyring'
+  'bash'
+  'fristad-settings'
+  'hyprland'
+  'python'
+  'quickshell'
+)
+optdepends=('paru: AUR helper')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/HuntedRaven7/Fristad/archive/refs/tags/v${pkgver}.tar.gz")
+# Verified sha256sum of https://github.com/HuntedRaven7/Fristad/archive/refs/tags/v0.1.1.tar.gz
+sha256sums=('91e3619497ee6f0a397e65761cdc1531dd3bf4898e71f337cdc354d57faf7ee6')
+
+package() {
+  cd "Fristad-${pkgver}"
+
+  install -dm755 "${pkgdir}/usr/share/fristad"
+  local dir
+  for dir in applications bin config default docs etc icons scripts shell themes ujust.d; do
+    [[ -d "$dir" ]] || continue
+    cp -a "$dir" "${pkgdir}/usr/share/fristad/"
+  done
+
+  # Expose the fristad-* CLI entrypoints on PATH without duplicating them.
+  install -dm755 "${pkgdir}/usr/bin"
+  local cmd
+  for cmd in bin/fristad*; do
+    [[ -x "$cmd" ]] || continue
+    ln -s "../share/fristad/bin/${cmd##*/}" "${pkgdir}/usr/bin/${cmd##*/}"
+  done
+
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 NOTICE "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
+}
