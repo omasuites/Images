@@ -22,4 +22,6 @@ RUN --mount=type=bind,from=packages,source=/repository,target=/var/cache/fristad
     && sed -i '/^\[fristad\]/,$d' /etc/pacman.conf
 ```
 
-Recipes fail the build on SKIP checksums and on any namcap message, unless listed in the recipe's `namcap-ignore`.
+Recipes are adopted from [HuntedRaven7/Gems](https://github.com/HuntedRaven7/Gems) (Apache-2.0) where they exist there. Renovate (`renovate.json5`) bumps each `pkgver` line carrying a `# renovate:` annotation, and the weekly builder image digest. A bump PR needs the maintainer to update `sha256sums`.
+
+Recipes fail the build on SKIP checksums and on any namcap message, unless listed in `builder/namcap-allowlist.txt`.

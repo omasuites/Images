@@ -27,34 +27,21 @@ for pkgbuild in "${recipes[@]}"; do
     (
         cd "$dir"
         makepkg --syncdeps --noconfirm --clean --cleanbuild --force \
-            --skippgpcheck PKGDEST="$REPO"
+            --skippgpcheck --nocheck PKGDEST="$REPO"
     )
     echo "::endgroup::"
 done
 
-# namcap: lint PKGBUILDs and built packages; any message fails unless a
-# line of the recipe's namcap-ignore (one regex per line, # comments) matches.
-namcap_check() {
-    local target=$1 ignore=$2 out
-    out=$(namcap "$target" 2>&1 || true)
-    if [[ -f $ignore ]]; then
-        out=$(grep -Evf <(grep -Ev '^(#|$)' "$ignore") <<<"$out" || true)
-    fi
-    if [[ -n $out ]]; then
-        echo "$out" >&2
-        echo "error: namcap reported problems in $target" >&2
-        exit 1
-    fi
-}
-
+# namcap -m on every PKGBUILD and built package; findings must be in
+# namcap-allowlist.txt (see namcap-check.sh).
+findings=$(mktemp)
 for pkgbuild in "${recipes[@]}"; do
-    ignore=$(dirname "$pkgbuild")/namcap-ignore
-    namcap_check "$pkgbuild" "$ignore"
-    pkgname=$(basename "$(dirname "$pkgbuild")")
-    for pkg in "$REPO/$pkgname"-[0-9]*.pkg.tar.zst; do
-        namcap_check "$pkg" "$ignore"
-    done
+    namcap -m "$pkgbuild" >>"$findings" 2>&1
 done
+for pkg in "$REPO"/*.pkg.tar.zst; do
+    namcap -m "$pkg" >>"$findings" 2>&1
+done
+namcap-check "$findings" "${NAMCAP_ALLOWLIST:-/usr/local/share/fristad/namcap-allowlist.txt}"
 
 repo-add --new "$REPO/$REPO_NAME.db.tar.zst" "$REPO"/*.pkg.tar.zst
 

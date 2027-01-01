@@ -1,6 +1,6 @@
 # Pinned builder image: Arch base-devel snapshot + packaging toolchain.
 # Refreshed weekly by bumping BASE_IMAGE (Renovate / dispatch).
-ARG BASE_IMAGE=docker.io/library/archlinux@sha256:5156130a76cb30d6ac51cf4eddc9973337d5f8cf07eb40cea830850fac016f69
+ARG BASE_IMAGE=docker.io/library/archlinux:base-devel@sha256:5156130a76cb30d6ac51cf4eddc9973337d5f8cf07eb40cea830850fac016f69
 FROM ${BASE_IMAGE}
 
 RUN pacman -Syu --noconfirm --needed \
@@ -12,6 +12,8 @@ RUN pacman -Syu --noconfirm --needed \
     && chown builder:builder /recipes /repository
 
 COPY --chmod=0755 builder/build-packages.sh /usr/local/bin/build-packages
+COPY --chmod=0755 builder/namcap-check.sh /usr/local/bin/namcap-check
+COPY builder/namcap-allowlist.txt /usr/local/share/fristad/namcap-allowlist.txt
 
 USER builder
 WORKDIR /recipes

@@ -1,0 +1,67 @@
+# Known namcap false positives (format and checker adopted from HuntedRaven7/Gems,
+# Apache-2.0). One entry per line:
+#
+#   PACKAGE[@ARCH] TAG [ARGUMENT SUBSTRING]
+#
+# PACKAGE is the pkgname namcap reports (or * for any). TAG is the namcap tag.
+# The optional remainder of the line must appear in the finding's arguments.
+# Put the reason in a comment above each entry. Blank lines and # lines are ignored.
+
+# The dynamic loader is listed by namcap as an unused shared-object dependency
+# of every ELF binary; it is not a package dependency.
+* unused-sodepend ld-linux
+# Go binaries link libresolv through the net package resolver.
+* unused-sodepend libresolv.so
+
+# namcap wants libgcc/glibc named through the package that owns them; Arch
+# packaging convention is to list gcc-libs and glibc explicitly.
+* dependency-implicitly-satisfied libgcc
+* dependency-implicitly-satisfied glibc
+* dependency-not-needed gcc-libs
+# bash is part of the base system every Arch install has.
+* dependency-implicitly-satisfied bash
+# namcap names libstdc++ directly; Arch convention is gcc-libs.
+* dependency-implicitly-satisfied libstdc++
+
+# paru runs git as a subprocess for AUR clones.
+paru dependency-not-needed git
+
+# Go release binaries from upstream Makefiles; hardening flags are an
+# upstream build setting, not something this recipe controls.
+uupd elffile-nopie
+uupd elffile-without-relro
+# uupd shells out to systemd and libnotify at runtime (no linked library).
+uupd dependency-not-needed libnotify
+uupd dependency-not-needed systemd
+
+# bootupd runs grub tools and efibootmgr as subprocesses.
+bootupd dependency-not-needed grub
+bootupd dependency-not-needed efibootmgr
+# Upstream installs the bootupd daemon to /usr/libexec and the pacman
+# file-owner helper is a shell script that calls bash.
+bootupd elffile-not-in-allowed-dirs usr/libexec/bootupd
+bootupd file-in-non-standard-dir usr/libexec
+bootupd library-no-package-associated bash
+# TODO: bootupd links libssl/libcrypto but does not list openssl in depends.
+# Fix in the recipe with a pkgrel bump, then drop this entry.
+bootupd dependency-implicitly-satisfied openssl
+
+# bootc ships empty drop-in directories, keeps upstream's /usr/libexec
+# layout, and links into /sysroot, which exists only on a booted bootc system.
+bootc empty-directory usr/lib/bootc/
+bootc empty-directory usr/share/doc/bootc/baseimage/
+bootc file-in-non-standard-dir usr/libexec
+bootc dangling-symlink usr/lib/bootc/storage
+bootc dangling-symlink usr/share/doc/bootc/baseimage/base/ostree
+# bootc runs skopeo as a subprocess. Its PKGBUILD (from hecknt/arch-bootc-pkgs)
+# targets openssl-3, but the build links Arch's default openssl and pcre2.
+# TODO: switch depends from openssl-3 to openssl with a pkgrel bump, then drop
+# the openssl/pcre2 lines.
+bootc dependency-not-needed skopeo
+bootc dependency-not-needed openssl-3
+bootc dependency-implicitly-satisfied openssl
+bootc dependency-implicitly-satisfied pcre2
+# bootc's systemd generator and dracut module-setup are shell scripts; bash is
+# a base-system dependency that namcap cannot associate with a linked library.
+bootc library-no-package-associated bash
+bootc dependency-not-needed bash
