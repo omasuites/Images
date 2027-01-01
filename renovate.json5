@@ -1,0 +1,51 @@
+{
+  // Adapted from HuntedRaven7/Gems (Apache-2.0).
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  dependencyDashboard: { enabled: true },
+  customManagers: [
+    {
+      // Arch PKGBUILDs carry their upstream pin on the pkgver line:
+      //   pkgver=1.2.3 # renovate: datasource=github-releases depName=owner/repo
+      // NOTE: matchStrings must not use ^/$ line anchors. Renovate applies
+      // them to the whole file without multiline mode.
+      // Renovate cannot derive sha256sums: CI (makepkg source verification)
+      // fails until a maintainer updates the checksum in the bump PR. That is
+      // deliberate: no SKIP checksums.
+      customType: "regex",
+      managerFilePatterns: ["/PKGBUILD$/"],
+      matchStrings: [
+        "pkgver=(?<currentValue>[^\\s#]+)\\s+# renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)(?:\\s+registryUrl=(?<registryUrl>[^\\s]+))?",
+      ],
+      extractVersionTemplate: "^v?(?<version>.*)$",
+    },
+  ],
+  packageRules: [
+    {
+      // One PR per upstream package so a breaking bump does not block others
+      // and checksums are reviewed per package.
+      matchManagers: ["custom.regex"],
+      labels: ["upstream"],
+      automerge: false,
+    },
+    {
+      // Builder image (Arch snapshot): refreshed weekly, digest-pinned.
+      matchFileNames: ["builder/Containerfile"],
+      matchManagers: ["dockerfile"],
+      labels: ["builder"],
+      schedule: ["* 4 * * 1"],
+      automerge: false,
+    },
+    {
+      // Adoption plan (#5): SHA-pinned actions, automerge on green.
+      matchManagers: ["github-actions"],
+      groupName: "GitHub Actions",
+      labels: ["ci"],
+      pinDigests: true,
+      automerge: true,
+    },
+  ],
+  labels: ["dependencies"],
+  schedule: ["* 4 * * *"],
+  timezone: "UTC",
+}
