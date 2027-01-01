@@ -88,15 +88,6 @@ homebrew library-no-package-associated fish
 homebrew dependency-not-needed curl
 homebrew dependency-not-needed git
 homebrew dependency-not-needed zstd
-# fristad-settings is architecture-independent data marked x86_64 because
-# Fristad v1 is x86_64-only; it depends on archlinux-keyring for package trust.
-fristad-settings no-elffiles-not-any-package
-fristad-settings dependency-not-needed archlinux-keyring
-# TODO(Fristad): fristad-settings installs its systemd units and drop-ins under
-# /etc/systemd/system (copied verbatim from the Fristad etc/ tree). Packaged
-# units belong in /usr/lib/systemd/system, leaving /etc to the admin. Move them
-# in Fristad, then drop this entry.
-fristad-settings systemd-location etc/systemd/system/
 # voxtype ships optional Quickshell/Omarchy QML front-ends; their modules come
 # from quickshell and the shell at runtime.
 voxtype qml-module-no-package-associated
@@ -105,23 +96,6 @@ voxtype dependency-not-needed curl
 # voxtype 2.0 dlopens libvulkan.so.1 for GPU acceleration (voxasr); the
 # loader is a hard dep so GPU accel works out of the box, but nothing links it.
 voxtype dependency-not-needed vulkan-icd-loader
-# fristad is a distribution tree under /usr/share/fristad: its scripts import
-# in-tree modules (collectors, qs.*) and optional system ones (gi, fontTools)
-# that namcap cannot map, its initcpio hooks run under busybox ash, and its
-# ALSA UCM symlinks resolve only once copied into /usr/share/alsa/ucm2.
-fristad python-module-no-package-associated
-fristad qml-module-no-package-associated
-fristad library-no-package-associated ash
-fristad dangling-symlink usr/share/fristad/default/alsa/ucm2/
-fristad no-elffiles-not-any-package
-fristad pkgname-in-description
-fristad dependency-implicitly-satisfied qt6-declarative
-fristad dependency-implicitly-satisfied glib2
-# The keyring, settings and compositor are what make it Fristad, not linked
-# libraries.
-fristad dependency-not-needed archlinux-keyring
-fristad dependency-not-needed fristad-settings
-fristad dependency-not-needed hyprland
 # --- Gems#37 P1 packages, first clean-chroot run ---
 # namcap names libstdc++ directly; Arch convention is gcc-libs (see above).
 # disktree-bin is a prebuilt GPUI binary; it dlopens Wayland/GL at runtime

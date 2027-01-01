@@ -1,5 +1,4 @@
 # Recipes that other recipes depend on, built first and in this order.
 # Everything else builds alphabetically afterwards. Built packages are added to
 # the local [fristad] repo immediately so later makepkg --syncdeps finds them.
-fristad-settings
 vkbasalt

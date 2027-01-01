@@ -56,14 +56,12 @@ for name in "${names[@]}"; do
     echo "::group::build $name"
     check_no_skip "$dir" || { echo "error: $name uses SKIP checksums" >&2; exit 1; }
 
-    # Install already-built local deps first with --overwrite: e.g.
-    # fristad-settings owns files (/etc/nsswitch.conf) that filesystem also
-    # ships, which plain pacman -S would refuse.
+    # Install already-built local deps first (e.g. lib32-vkbasalt needs vkbasalt).
     mapfile -t local_pkgs < <(pacman -Sl "$REPO_NAME" | awk '{print $2}')
     mapfile -t wanted < <(cd "$dir" && makepkg --printsrcinfo | awk -F' = ' '/^\t?(make)?depends = /{sub(/[<>=].*/, "", $2); print $2}')
     for dep in "${wanted[@]}"; do
         if printf '%s\n' "${local_pkgs[@]}" | grep -qx -- "$dep"; then
-            sudo pacman -S --noconfirm --needed --overwrite '*' "$REPO_NAME/$dep"
+            sudo pacman -S --noconfirm --needed "$REPO_NAME/$dep"
         fi
     done
 
