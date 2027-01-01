@@ -28,17 +28,20 @@ commit=$(sed -n 's/^# common-commit: //p' "$FILE")
     || { echo "error: COMMON_IMAGE must be ghcr.io/omasuites/common:testing@sha256:<digest>, got '$ref'" >&2; exit 1; }
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "error: '# common-commit:' must be a 40-char sha, got '$commit'" >&2; exit 1; }
 
+# skopeo rejects tag@digest references; the digest alone identifies the layer.
+plain=${ref/:testing@/@}
+
 identity="https://github.com/${REPO}/.github/workflows/publish.yml@refs/heads/main"
 issuer=https://token.actions.githubusercontent.com
 
-if [[ ${FORCE_FALLBACK:-0} != 1 ]] && skopeo inspect --raw "docker://$ref" >/dev/null 2>&1; then
+if [[ ${FORCE_FALLBACK:-0} != 1 ]] && skopeo inspect --raw "docker://$plain" >/dev/null 2>&1; then
     echo "Common digest is pullable; verifying signature" >&2
-    out=$(cosign verify "$ref" --certificate-oidc-issuer "$issuer" --certificate-identity "$identity") \
+    out=$(cosign verify "$plain" --certificate-oidc-issuer "$issuer" --certificate-identity "$identity") \
         || { echo "error: cosign verification of $ref failed; refusing to use it" >&2; exit 1; }
     signed=$(jq -r '.[0].optional.githubWorkflowSha // empty' <<<"$out")
     [[ $signed == "$commit" ]] \
         || { echo "error: $ref was signed at '$signed' but common-commit is '$commit'" >&2; exit 1; }
-    echo "$ref"
+    echo "$plain"
     exit 0
 fi
 

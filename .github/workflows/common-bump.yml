@@ -38,7 +38,7 @@ jobs:
         id: new
         run: |
           digest=$(skopeo inspect --format '{{.Digest}}' docker://ghcr.io/omasuites/common:testing)
-          ref="ghcr.io/omasuites/common:testing@${digest}"
+          ref="ghcr.io/omasuites/common@${digest}"
           out=$(cosign verify "$ref" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "https://github.com/omasuites/Common/.github/workflows/publish.yml@refs/heads/main")
