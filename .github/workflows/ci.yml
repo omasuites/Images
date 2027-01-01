@@ -197,9 +197,44 @@ jobs:
           tags: ${{ env.STAGE_TAG }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+  common:
+    name: Common layer
+    needs: [gates]
+    if: github.event.pull_request.head.repo.fork != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.stage.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Registry login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Resolve Common (verify the pinned digest, or build the pinned commit)
+        id: resolve
+        run: echo "image=$(ci/resolve-common.sh)" >> "$GITHUB_OUTPUT"
+      - name: Hand the layer to later jobs by digest
+        id: stage
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ $IMAGE == localhost/* ]]; then
+            # Fallback build: stage it so every job uses the same layer by digest.
+            owner=${OWNER,,}
+            podman push --digestfile digest.txt "$IMAGE" "docker://ghcr.io/${owner}/ci-common:${STAGE_TAG}"
+            IMAGE="ghcr.io/${owner}/ci-common@$(<digest.txt)"
+          fi
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+
   bases:
     name: Base ${{ matrix.name }}
-    needs: [matrix, packages]
+    needs: [matrix, packages, common]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -223,12 +258,13 @@ jobs:
       - name: Build
         env:
           PACKAGES_REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          COMMON_REF: ${{ needs.common.outputs.image }}
           KERNEL: ${{ matrix.kernel }}
           GAMING: ${{ matrix.gaming }}
           NAME: ${{ matrix.name }}
         run: |
           sudo podman build --target base \
-            --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" \
+            --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" --build-arg "COMMON_IMAGE=${COMMON_REF}" \
             --build-arg "KERNEL=${KERNEL}" --build-arg "GAMING=${GAMING}" \
             -t "ci-${NAME}:${STAGE_TAG}" -f images/Containerfile .
       - name: Push (staging)
@@ -342,7 +378,7 @@ jobs:
 
   green:
     name: Green (built)
-    needs: [gates, pinned-fetches, builder, packages, bases, consumer-gate, variants]
+    needs: [gates, pinned-fetches, builder, packages, common, bases, consumer-gate, variants]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

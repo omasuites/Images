@@ -29,6 +29,12 @@
       automerge: false,
     },
     {
+      // Common is bumped by .github/workflows/common-bump.yml, which moves the
+      // digest and the matching commit together after cosign verification.
+      matchPackageNames: ["ghcr.io/omasuites/common"],
+      enabled: false,
+    },
+    {
       // Builder image (Arch snapshot): refreshed weekly, digest-pinned.
       matchFileNames: ["builder/Containerfile"],
       matchManagers: ["dockerfile"],

@@ -17,11 +17,21 @@
 #       --build-arg KERNEL=linux -t localhost/fristad-base .
 #   podman build -f images/Containerfile --target final \
 #       --build-arg BASE_REF=localhost/fristad-base -t localhost/fristad .
+# Common layer (#4): digest-pinned, channel-matched. CI builds :testing only, so
+# only the :testing channel is consumed here; :stable images arrive by
+# promotion, never by a build. The digest below is the only way Common content
+# enters an image. ci/resolve-common.sh verifies the signature (and that the
+# signing commit equals common-commit) before anything is copied, and falls back
+# to building Common at common-commit, loudly, if the digest is unpullable.
+# Bumped by .github/workflows/common-bump.yml (digest and commit together).
+# common-commit: 94e52400295357dc0998eda5918a9b85e5ba36a4
+ARG COMMON_IMAGE=ghcr.io/omasuites/common:testing@sha256:8df0f31157a4791ec60e10dc9285ef432225a82bea263fe03495c867a8b348a2
 ARG ARCH_IMAGE=docker.io/library/archlinux:base@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
 ARG PACKAGES_IMAGE=localhost/fristad-packages
 ARG BASE_REF=base
 
 FROM ${PACKAGES_IMAGE} AS packages
+FROM ${COMMON_IMAGE} AS common
 
 FROM scratch AS ctx
 COPY build_files /build_files
@@ -41,6 +51,11 @@ RUN --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
     /ctx/scripts/30-install-packages.sh "${KERNEL}" ${lists} \
  && /ctx/scripts/90-finalize-repos.sh \
  && pacman -Scc --noconfirm
+
+# Common after package install, before bootc layout and lint; local system_files
+# (bootc-specific overlay) still goes on top.
+COPY --from=common /system_files/shared/ /
+COPY --from=common /system_files/fristad/ /
 
 RUN --mount=type=bind,from=ctx,source=/system_files,target=/ctx \
     cp -a /ctx/. /

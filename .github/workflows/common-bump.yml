@@ -1,0 +1,71 @@
+name: common-bump
+
+# Moves the Common pin (digest and commit together) to the current signed
+# ghcr.io/omasuites/common:testing and opens a PR, so a new Common publish
+# rebuilds :testing here. The pin is never edited by anything that cannot prove
+# the digest: cosign verifies it and the signing commit is read from the
+# signature, not from the tag.
+#
+# Needs: the common package readable by this repo's Actions (package settings,
+# Manage Actions access) or public, and "Allow GitHub Actions to create pull
+# requests" enabled. PRs opened with GITHUB_TOKEN do not trigger ci.yml on
+# their own; close and reopen the PR (or push to the branch) to run CI.
+
+on:
+  schedule:
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Registry login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Resolve and verify the current :testing digest
+        id: new
+        run: |
+          digest=$(skopeo inspect --format '{{.Digest}}' docker://ghcr.io/omasuites/common:testing)
+          ref="ghcr.io/omasuites/common:testing@${digest}"
+          out=$(cosign verify "$ref" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/omasuites/Common/.github/workflows/publish.yml@refs/heads/main")
+          commit=$(jq -r '.[0].optional.githubWorkflowSha // empty' <<<"$out")
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no signing commit in the signature"; exit 1; }
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+      - name: Update the pin
+        env:
+          DIGEST: ${{ steps.new.outputs.digest }}
+          COMMIT: ${{ steps.new.outputs.commit }}
+        run: |
+          sed -i -E "s|^(ARG COMMON_IMAGE=ghcr.io/omasuites/common:testing@)sha256:[0-9a-f]{64}$|\1${DIGEST}|; s|^# common-commit: [0-9a-f]{40}$|# common-commit: ${COMMIT}|" images/Containerfile
+          ci/common-contract.sh
+      - name: Open or update the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.new.outputs.commit }}
+        run: |
+          if git diff --quiet; then echo "Common pin is current"; exit 0; fi
+          branch=chore/common-bump
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git commit -am "chore(common): bump Common to ${COMMIT::7}"
+          git push --force origin "$branch"
+          if [[ -z $(gh pr list --head "$branch" --json number -q '.[0].number') ]]; then
+            gh pr create --base main --head "$branch" --title "chore(common): bump Common to ${COMMIT::7}" \
+              --body "Moves the Common pin to the current signed \`:testing\` digest (commit \`${COMMIT}\`). Verified with cosign against the Common publish workflow identity."
+          fi
