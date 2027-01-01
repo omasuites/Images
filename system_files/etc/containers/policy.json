@@ -1,0 +1,4 @@
+{
+  "default": [{"type": "insecureAcceptAnything"}],
+  "comment": "TODO: restrict to cosign keyless verification of the Fristad workflow identity once first publish lands (docs/adr/0004)."
+}

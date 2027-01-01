@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "comment": "Single matrix authority. images/matrix.sh derives CI jobs from this file; do not duplicate the matrix elsewhere.",
+  "registry": "ghcr.io/omasuites",
+  "channels": ["stable", "testing"],
+  "bases": [
+    {"name": "fristad-base", "kernel": "linux", "gaming": false},
+    {"name": "fristad-base-gaming", "kernel": "linux-cachyos", "gaming": true}
+  ],
+  "variants": [
+    {"name": "fristad", "base": "fristad-base", "nvidia": false, "gaming": false},
+    {"name": "fristad-nvidia", "base": "fristad-base", "nvidia": true, "gaming": false},
+    {"name": "fristad-gaming", "base": "fristad-base-gaming", "nvidia": false, "gaming": true},
+    {"name": "fristad-nvidia-gaming", "base": "fristad-base-gaming", "nvidia": true, "gaming": true}
+  ]
+}
