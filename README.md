@@ -27,3 +27,15 @@ Recipes are adopted from [HuntedRaven7/Gems](https://github.com/HuntedRaven7/Gem
 Recipes fail the build on SKIP checksums (detached `.asc`/`.sig` sources excepted) and on any namcap message, unless listed in `builder/namcap-allowlist.txt`.
 
 `builder/build-order.txt` lists recipes that others depend on. Each built package is added to a local `[fristad]` repo inside the builder so later recipes can resolve it. The builder has `[multilib]` enabled for `lib32-*` recipes, so image assembly must enable multilib too when installing them. `-debug` packages are not shipped.
+
+## Images
+
+`images/variants.json` is the matrix authority; `images/matrix.sh` emits the base and final jobs and enforces the base/variant pairing (gaming bases use the CachyOS kernel, everything else stock `linux`).
+
+```sh
+podman build -f images/Containerfile --target base --build-arg KERNEL=linux -t localhost/fristad-base .
+podman build -f images/Containerfile --target base --build-arg KERNEL=linux-cachyos --build-arg GAMING=true -t localhost/fristad-base-gaming .
+podman build -f images/Containerfile --target final --build-arg BASE_REF=localhost/fristad-base [--build-arg NVIDIA=true] -t localhost/fristad .
+```
+
+NVIDIA modules are prebuilt packages, not DKMS: `nvidia-open` (Arch) on stock `linux`, `linux-cachyos-nvidia-open` (CachyOS repo) on the gaming kernel. `[fristad]` and `[cachyos]` are removed from the shipped `pacman.conf`.

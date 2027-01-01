@@ -1,0 +1,6 @@
+# NVIDIA variants only. The kernel modules are not listed here: install-packages.sh
+# picks the prebuilt module package that matches the kernel
+# (nvidia-open for stock linux, linux-cachyos-nvidia-open for CachyOS).
+nvidia-utils
+lib32-nvidia-utils
+egl-wayland

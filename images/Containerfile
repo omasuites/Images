@@ -1,0 +1,78 @@
+# Fristad Arch bootc images. Targets:
+#   base   fristad-base / fristad-base-gaming (kernel + desktop + bootc substrate)
+#   final  fristad, fristad-nvidia, fristad-gaming, fristad-nvidia-gaming
+# images/variants.json is the matrix authority; images/matrix.sh derives it.
+#
+# Bootc method from bootcrew/mono (Apache-2.0): pacman state in
+# /usr/lib/sysimage, dracut bootc initramfs, composefs + readonly sysroot,
+# `bootc container lint` gate.
+#
+# The packages layer (builder/) is bind-mounted as a local file repo; it is
+# never COPYed. PACKAGES_IMAGE and BASE_REF must be an in-run stage or a digest
+# ref, never a channel tag of an unpublished layer.
+#
+#   podman build -t localhost/fristad-builder -f builder/Containerfile .
+#   podman build -t localhost/fristad-packages -f packages/Containerfile .
+#   podman build -f images/Containerfile --target base \
+#       --build-arg KERNEL=linux -t localhost/fristad-base .
+#   podman build -f images/Containerfile --target final \
+#       --build-arg BASE_REF=localhost/fristad-base -t localhost/fristad .
+ARG ARCH_IMAGE=docker.io/library/archlinux:base@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
+ARG PACKAGES_IMAGE=localhost/fristad-packages
+ARG BASE_REF=base
+
+FROM ${PACKAGES_IMAGE} AS packages
+
+FROM scratch AS ctx
+COPY build_files /build_files
+COPY system_files /system_files
+
+FROM ${ARCH_IMAGE} AS base
+ARG KERNEL=linux
+ARG GAMING=false
+
+RUN --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    /ctx/scripts/10-pacman-state.sh
+
+RUN --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    --mount=type=bind,from=packages,source=/repository,target=/var/cache/fristad-repo \
+    /ctx/scripts/20-repos.sh "${KERNEL}" \
+ && lists="base"; [ "${GAMING}" = true ] && lists="base gaming"; \
+    /ctx/scripts/30-install-packages.sh "${KERNEL}" ${lists} \
+ && /ctx/scripts/90-finalize-repos.sh \
+ && pacman -Scc --noconfirm
+
+RUN --mount=type=bind,from=ctx,source=/system_files,target=/ctx \
+    cp -a /ctx/. /
+
+RUN --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    /ctx/scripts/95-services.sh
+
+RUN --mount=type=tmpfs,dst=/tmp --mount=type=tmpfs,dst=/root \
+    --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    /ctx/scripts/98-initramfs.sh
+
+RUN --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    /ctx/scripts/99-bootc-layout.sh
+
+LABEL containers.bootc=1
+RUN bootc container lint --no-truncate
+
+FROM ${BASE_REF} AS final
+ARG KERNEL=linux
+ARG NVIDIA=false
+
+RUN --mount=type=tmpfs,dst=/tmp --mount=type=tmpfs,dst=/root \
+    --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    if [ "${NVIDIA}" = true ]; then \
+        SKIP_LOCAL_REPO=1 /ctx/scripts/20-repos.sh "${KERNEL}" \
+     && /ctx/scripts/35-install-nvidia.sh "${KERNEL}" \
+     && /ctx/scripts/90-finalize-repos.sh \
+     && pacman -Scc --noconfirm \
+     && /ctx/scripts/98-initramfs.sh; \
+    fi
+
+RUN --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
+    if [ "${NVIDIA}" = true ]; then /ctx/scripts/99-bootc-layout.sh; fi
+
+RUN bootc container lint --no-truncate

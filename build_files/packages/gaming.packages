@@ -1,0 +1,14 @@
+# Gaming variants. Steam from Arch repos; GameMode kept. The CachyOS kernel is
+# selected by variants.json (kernel=linux-cachyos) and installed separately.
+steam
+gamescope
+mangohud
+lib32-mangohud
+gamemode
+lib32-gamemode
+inputplumber
+protontricks
+# From the packages layer.
+vkbasalt
+lib32-vkbasalt
+xpadneo-dkms
