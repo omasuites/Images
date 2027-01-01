@@ -1,0 +1,21 @@
+# Packages layer: builds all recipes in the pinned builder image and emits a
+# scratch image with two layers: (1) repo db + manifest, (2) the /repository
+# package files. Consumers bind-mount it, never COPY + rm:
+#
+#   RUN --mount=type=bind,from=packages,source=/repository,target=/var/cache/fristad-repo \
+#       pacman -Sy --noconfirm <pkgs>
+#
+# BUILDER_IMAGE must be an explicit digest ref (or a local stage in-run);
+# unpublished channel tags are never pulled.
+ARG BUILDER_IMAGE=localhost/fristad-builder
+FROM ${BUILDER_IMAGE} AS build
+ARG FACTORY_STAMP=unstamped
+COPY --chown=builder:builder builder/recipes/ /recipes/
+RUN FACTORY_STAMP="${FACTORY_STAMP}" build-packages
+
+FROM scratch AS db
+COPY --from=build /repository/fristad.db* /repository/fristad.files* /repository/manifest.json /repository/
+
+FROM scratch AS packages
+COPY --from=db / /
+COPY --from=build /repository/*.pkg.tar.zst /repository/
