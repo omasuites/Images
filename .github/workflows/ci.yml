@@ -3,7 +3,7 @@ name: ci
 # Staged in-run DAG: builder -> packages -> bases -> consumer gate -> variants.
 # Upstream layers are handed down as explicit digest refs (job outputs); a
 # channel tag of an unpublished layer is never pulled. Intermediate layers are
-# staged in GHCR as ci-<name>:run-<id>-<attempt> and consumed by digest.
+# staged in GHCR as <name>:run-<id>-<attempt> and consumed by digest.
 #
 # Honest red/green: no continue-on-error on build or gate steps. A job is green
 # only if its image built. Lint and PR-title checks are the deliberate
@@ -150,12 +150,12 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Build
-        run: sudo podman build -t "ci-builder:${STAGE_TAG}" -f builder/Containerfile .
+        run: sudo podman build -t "builder:${STAGE_TAG}" -f builder/Containerfile .
       - name: Push (staging)
         id: push
         uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
         with:
-          image-name: ci-builder
+          image-name: builder
           tags: ${{ env.STAGE_TAG }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -183,17 +183,17 @@ jobs:
         run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build (builder pinned by digest)
         env:
-          BUILDER_REF: ${{ needs.builder.outputs.registry }}/ci-builder@${{ needs.builder.outputs.digest }}
+          BUILDER_REF: ${{ needs.builder.outputs.registry }}/builder@${{ needs.builder.outputs.digest }}
         run: |
           sudo podman build \
             --build-arg "BUILDER_IMAGE=${BUILDER_REF}" \
             --build-arg "FACTORY_STAMP=${GITHUB_SHA::12}-${GITHUB_RUN_ID}" \
-            -t "ci-packages:${STAGE_TAG}" -f packages/Containerfile .
+            -t "packages:${STAGE_TAG}" -f packages/Containerfile .
       - name: Push (staging)
         id: push
         uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
         with:
-          image-name: ci-packages
+          image-name: packages
           tags: ${{ env.STAGE_TAG }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -222,7 +222,7 @@ jobs:
         run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build
         env:
-          PACKAGES_REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          PACKAGES_REF: ${{ needs.packages.outputs.registry }}/packages@${{ needs.packages.outputs.digest }}
           KERNEL: ${{ matrix.kernel }}
           GAMING: ${{ matrix.gaming }}
           NAME: ${{ matrix.name }}
@@ -230,12 +230,12 @@ jobs:
           sudo podman build --target base \
             --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" \
             --build-arg "KERNEL=${KERNEL}" --build-arg "GAMING=${GAMING}" \
-            -t "ci-${NAME}:${STAGE_TAG}" -f images/Containerfile .
+            -t "${NAME}:${STAGE_TAG}" -f images/Containerfile .
       - name: Push (staging)
         id: push
         uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
         with:
-          image-name: ci-${{ matrix.name }}
+          image-name: ${{ matrix.name }}
           tags: ${{ env.STAGE_TAG }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Record digest
@@ -271,11 +271,11 @@ jobs:
         env:
           REGISTRY: ${{ needs.packages.outputs.registry }}
         run: |
-          jq -s --arg r "$REGISTRY" 'add | with_entries(.value = ($r + "/ci-" + .key + "@" + .value))' base-*.json > bases.json
+          jq -s --arg r "$REGISTRY" 'add | with_entries(.value = ($r + "/" + .key + "@" + .value))' base-*.json > bases.json
           echo "bases=$(jq -c . bases.json)" >> "$GITHUB_OUTPUT"
       - name: Check the packages layer against the recipes
         env:
-          REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          REF: ${{ needs.packages.outputs.registry }}/packages@${{ needs.packages.outputs.digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -310,7 +310,7 @@ jobs:
       - name: Build (base pinned by digest)
         env:
           BASE_REF: ${{ fromJSON(needs.consumer-gate.outputs.bases)[matrix.base] }}
-          PACKAGES_REF: ${{ needs.packages.outputs.registry }}/ci-packages@${{ needs.packages.outputs.digest }}
+          PACKAGES_REF: ${{ needs.packages.outputs.registry }}/packages@${{ needs.packages.outputs.digest }}
           KERNEL: ${{ matrix.kernel }}
           NVIDIA: ${{ matrix.nvidia }}
           NAME: ${{ matrix.name }}
@@ -319,12 +319,12 @@ jobs:
           sudo podman build --target final \
             --build-arg "BASE_REF=${BASE_REF}" --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" \
             --build-arg "KERNEL=${KERNEL}" --build-arg "NVIDIA=${NVIDIA}" \
-            -t "ci-${NAME}:${STAGE_TAG}" -f images/Containerfile .
+            -t "${NAME}:${STAGE_TAG}" -f images/Containerfile .
       - name: Push (staging)
         id: push
         uses: projectbluefin/actions/bootc-build/push-image@d30de6681b419e9af68bd7d033198963f6d9c2d3 # main 2026-12-30
         with:
-          image-name: ci-${{ matrix.name }}
+          image-name: ${{ matrix.name }}
           tags: ${{ env.STAGE_TAG }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Record digest
@@ -388,5 +388,5 @@ jobs:
           for f in variant-*.json; do
             name=$(jq -r 'keys[0]' "$f")
             digest=$(jq -r '.[].staged' "$f")
-            skopeo copy --all "docker://ghcr.io/${owner}/ci-${name}@${digest}" "docker://ghcr.io/${owner}/${name}:testing"
+            skopeo copy --all "docker://ghcr.io/${owner}/${name}@${digest}" "docker://ghcr.io/${owner}/${name}:testing"
           done
