@@ -31,7 +31,8 @@ if [[ $kernel == linux-cachyos ]]; then
     pacman-key --init
     pacman-key --populate archlinux
     pacman-key --recv-keys "${fingerprint: -16}" --keyserver keyserver.ubuntu.com
-    pacman-key --finger "$fingerprint" | grep -qi "${fingerprint:0:4}" || { echo "error: CachyOS key fingerprint mismatch" >&2; exit 1; }
+    shown=$(pacman-key --finger "$fingerprint" | tr -d ' ')
+    [[ $shown == *"$fingerprint"* ]] || { echo "error: CachyOS key fingerprint mismatch" >&2; exit 1; }
     pacman-key --lsign-key "$fingerprint"
     pacman -U --noconfirm "$tmp"/*.pkg.tar.zst
     rm -rf "$tmp"

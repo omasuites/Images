@@ -3,6 +3,8 @@
 # Method from bootcrew/mono (Apache-2.0, tulilirockz).
 set -euo pipefail
 
+# Deliberate: this runs inside the image build, never on a host.
+# shellcheck disable=SC2114
 rm -rf /boot /home /root /usr/local /srv /opt /mnt /var /usr/lib/sysimage/log /usr/lib/sysimage/cache/pacman/pkg
 
 mkdir -p /sysroot /boot /usr/lib/ostree /var
