@@ -20,6 +20,9 @@ done < <(git ls-files -s -- 'ci/*.sh' 'builder/*.sh' 'build_files/scripts/*.sh' 
 # 2. matrix
 images/matrix.sh --check || err "images/variants.json guard failed"
 
+# 2b. Common consumption contract
+ci/common-contract.sh || err "Common consumption contract failed"
+
 # 3. JSON
 while read -r f; do
     jq -e . "$f" >/dev/null || err "$f is not valid JSON"

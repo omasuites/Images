@@ -220,15 +220,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GH_TOKEN" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Verify Common (published digest, cosign, signing commit)
+        id: common
+        run: echo "image=$(ci/resolve-common.sh)" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           PACKAGES_REF: ${{ needs.packages.outputs.registry }}/packages@${{ needs.packages.outputs.digest }}
+          COMMON_REF: ${{ steps.common.outputs.image }}
           KERNEL: ${{ matrix.kernel }}
           GAMING: ${{ matrix.gaming }}
           NAME: ${{ matrix.name }}
         run: |
           sudo podman build --target base \
-            --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" \
+            --build-arg "PACKAGES_IMAGE=${PACKAGES_REF}" --build-arg "COMMON_IMAGE=${COMMON_REF}" \
             --build-arg "KERNEL=${KERNEL}" --build-arg "GAMING=${GAMING}" \
             -t "${NAME}:${STAGE_TAG}" -f images/Containerfile .
       - name: Push (staging)

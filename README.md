@@ -39,3 +39,7 @@ podman build -f images/Containerfile --target final --build-arg BASE_REF=localho
 ```
 
 NVIDIA modules are prebuilt packages, not DKMS: `nvidia-open` (Arch) on stock `linux`, `linux-cachyos-nvidia-open` (CachyOS repo) on the gaming kernel. `[fristad]` and `[cachyos]` are removed from the shipped `pacman.conf`.
+
+## Common layer
+
+Config content comes from [omasuites/Common](https://github.com/omasuites/Common): its own published, signed scratch layer, consumed digest-pinned (`ARG COMMON_IMAGE` in `images/Containerfile`, plus a `# common-commit:` line). Common is never built in this repo. `shared/` then `fristad/` are copied after package install and before the bootc layout; local `system_files/` goes on top. `ci/resolve-common.sh` fails the build unless the digest is pullable, cosign-verified, and signed at `common-commit`. `.github/workflows/common-bump.yml` moves digest and commit together. `ci/common-contract.sh` pins the consumption shape.
