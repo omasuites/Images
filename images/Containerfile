@@ -77,7 +77,9 @@ FROM ${BASE_REF} AS final
 ARG KERNEL=linux
 ARG NVIDIA=false
 
-RUN --mount=type=tmpfs,dst=/tmp --mount=type=tmpfs,dst=/root \
+# No tmpfs on /root here: in the base image /root is a symlink into the
+# emptied /var, and crun on CI runners cannot mount over a dangling symlink.
+RUN --mount=type=tmpfs,dst=/tmp \
     --mount=type=bind,from=ctx,source=/build_files,target=/ctx \
     if [ "${NVIDIA}" = true ]; then \
         SKIP_LOCAL_REPO=1 /ctx/scripts/20-repos.sh "${KERNEL}" \
